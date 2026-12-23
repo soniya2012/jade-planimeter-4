@@ -6,16 +6,34 @@
   const areaCmEl = document.getElementById("area-cm");
   const wheelTurnsEl = document.getElementById("wheel-turns");
   const vertexCountEl = document.getElementById("vertex-count");
+  const totalCmEl = document.getElementById("total-cm");
   const scaleInput = document.getElementById("scale-input");
+  const gridVisibleInput = document.getElementById("grid-visible");
+  const gridSnapInput = document.getElementById("grid-snap");
+  const gridSizeInput = document.getElementById("grid-size");
+  const territoryNameInput = document.getElementById("territory-name");
+  const btnSaveTerritory = document.getElementById("btn-save-territory");
+  const territoryListEl = document.getElementById("territory-list");
   const btnTrace = document.getElementById("btn-trace");
   const btnClear = document.getElementById("btn-clear");
   const presetButtons = document.querySelectorAll(".preset-btn");
+
+  const TERRITORY_COLORS = [
+    { stroke: "#38d39f", fill: "rgba(56, 211, 159, 0.16)" },
+    { stroke: "#d4b46a", fill: "rgba(212, 180, 106, 0.16)" },
+    { stroke: "#6bc5d2", fill: "rgba(107, 197, 210, 0.16)" },
+    { stroke: "#e39ec1", fill: "rgba(227, 158, 193, 0.16)" },
+    { stroke: "#8fd175", fill: "rgba(143, 209, 117, 0.16)" },
+  ];
 
   const state = {
     width: 0,
     height: 0,
     dpr: 1,
     points: [],
+    territories: [],
+    activeTerritoryId: null,
+    nextTerritoryId: 1,
     isDrawing: false,
     isAnimating: false,
     animIndex: 0,
@@ -96,6 +114,145 @@
     areaCmEl.textContent = areaCm.toFixed(2);
     wheelTurnsEl.textContent = wheelTurns.toFixed(3);
     vertexCountEl.textContent = String(state.points.length);
+
+    const totalPx = state.territories.reduce(
+      (sum, t) => sum + Math.abs(computeSignedArea(t.points)),
+      0
+    );
+    totalCmEl.textContent = (totalPx / (pxPerCm * pxPerCm)).toFixed(2);
+  }
+
+  function getGridSize() {
+    return Math.min(96, Math.max(8, Number(gridSizeInput.value) || 24));
+  }
+
+  function snapPoint(pos) {
+    if (!gridSnapInput.checked) return pos;
+    const g = getGridSize();
+    return {
+      x: Math.round(pos.x / g) * g,
+      y: Math.round(pos.y / g) * g,
+    };
+  }
+
+  function getCentroid(pts) {
+    if (pts.length === 0) return { x: 0, y: 0 };
+    let sx = 0;
+    let sy = 0;
+    for (const p of pts) {
+      sx += p.x;
+      sy += p.y;
+    }
+    return { x: sx / pts.length, y: sy / pts.length };
+  }
+
+  function renderTerritoryList() {
+    territoryListEl.innerHTML = "";
+    const pxPerCm = Math.max(1, Number(scaleInput.value) || 38);
+
+    for (const t of state.territories) {
+      const li = document.createElement("li");
+      li.className = "territory-item" + (t.id === state.activeTerritoryId ? " active" : "");
+
+      const meta = document.createElement("div");
+      meta.className = "territory-meta";
+
+      const swatch = document.createElement("span");
+      swatch.className = "territory-swatch";
+      swatch.style.background = t.color.stroke;
+
+      const name = document.createElement("span");
+      name.className = "territory-name";
+      name.textContent = t.name;
+
+      meta.appendChild(swatch);
+      meta.appendChild(name);
+
+      const area = document.createElement("span");
+      area.className = "territory-area";
+      const areaCm = Math.abs(computeSignedArea(t.points)) / (pxPerCm * pxPerCm);
+      area.textContent = `${areaCm.toFixed(1)}cm²`;
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "territory-del";
+      del.title = "Delete territory";
+      del.textContent = "×";
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.territories = state.territories.filter((item) => item.id !== t.id);
+        if (state.activeTerritoryId === t.id) {
+          state.activeTerritoryId = null;
+        }
+        renderTerritoryList();
+        render();
+      });
+
+      li.addEventListener("click", () => {
+        state.activeTerritoryId = t.id;
+        state.points = t.points.map((p) => ({ ...p }));
+        if (state.points.length > 0) {
+          state.pointer = { ...state.points[0] };
+        }
+        renderTerritoryList();
+        render();
+      });
+
+      li.appendChild(meta);
+      li.appendChild(area);
+      li.appendChild(del);
+      territoryListEl.appendChild(li);
+    }
+  }
+
+  function saveCurrentTerritory() {
+    if (state.points.length < 3) return;
+    const rawName = territoryNameInput.value.trim();
+    const name = rawName || `Territory ${state.nextTerritoryId}`;
+    const color = TERRITORY_COLORS[(state.nextTerritoryId - 1) % TERRITORY_COLORS.length];
+    const territory = {
+      id: state.nextTerritoryId++,
+      name,
+      color,
+      points: state.points.map((p) => ({ ...p })),
+    };
+    state.territories.push(territory);
+    state.activeTerritoryId = territory.id;
+    territoryNameInput.value = "";
+    renderTerritoryList();
+    render();
+  }
+
+  function drawTerritories() {
+    const pxPerCm = Math.max(1, Number(scaleInput.value) || 38);
+    ctx.save();
+    for (const t of state.territories) {
+      if (t.points.length < 3) continue;
+      ctx.beginPath();
+      ctx.moveTo(t.points[0].x, t.points[0].y);
+      for (let i = 1; i < t.points.length; i++) {
+        ctx.lineTo(t.points[i].x, t.points[i].y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = t.color.fill;
+      ctx.fill();
+      ctx.strokeStyle = t.color.stroke;
+      ctx.lineWidth = t.id === state.activeTerritoryId ? 2.5 : 1.5;
+      ctx.setLineDash(t.id === state.activeTerritoryId ? [] : [5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const c = getCentroid(t.points);
+      const areaCm = Math.abs(computeSignedArea(t.points)) / (pxPerCm * pxPerCm);
+      ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(4, 18, 14, 0.72)";
+      ctx.fillText(`${t.name} · ${areaCm.toFixed(1)} cm²`, c.x + 1, c.y + 1);
+      ctx.fillStyle = t.color.stroke;
+      ctx.fillText(`${t.name} · ${areaCm.toFixed(1)} cm²`, c.x, c.y);
+    }
+    ctx.restore();
   }
 
   function drawTerraceGarden() {
@@ -146,18 +303,20 @@
     ctx.strokeRect(tx + 8, ty + 8, Math.max(0, tw - 16), Math.max(0, th - 16));
 
     // Fine inlaid drafting grid inside the inner courtyard
-    const minor = 24;
-    ctx.strokeStyle = "rgba(56, 211, 159, 0.05)";
-    ctx.beginPath();
-    for (let x = tx + 8; x <= tx + tw - 8; x += minor) {
-      ctx.moveTo(x, ty + 8);
-      ctx.lineTo(x, ty + th - 8);
+    if (gridVisibleInput.checked) {
+      const minor = getGridSize();
+      ctx.strokeStyle = "rgba(56, 211, 159, 0.09)";
+      ctx.beginPath();
+      for (let x = tx + 8; x <= tx + tw - 8; x += minor) {
+        ctx.moveTo(x, ty + 8);
+        ctx.lineTo(x, ty + th - 8);
+      }
+      for (let y = ty + 8; y <= ty + th - 8; y += minor) {
+        ctx.moveTo(tx + 8, y);
+        ctx.lineTo(tx + tw - 8, y);
+      }
+      ctx.stroke();
     }
-    for (let y = ty + 8; y <= ty + th - 8; y += minor) {
-      ctx.moveTo(tx + 8, y);
-      ctx.lineTo(tx + tw - 8, y);
-    }
-    ctx.stroke();
 
     // Tranquil reflecting lotus pond in the top-right terrace corner
     const pondR = Math.min(w, h) * 0.14;
@@ -385,6 +544,7 @@
   function render() {
     ctx.clearRect(0, 0, state.width, state.height);
     drawTerraceGarden();
+    drawTerritories();
     drawShape();
     drawPlanimeter(state.pointer);
     updateReadouts();
@@ -392,10 +552,10 @@
 
   function getCanvasPos(e) {
     const rect = canvas.getBoundingClientRect();
-    return {
+    return snapPoint({
       x: e.clientX - rect.left,
       y: e.clientY - rect.top,
-    };
+    });
   }
 
   function loadPreset(name) {
@@ -492,7 +652,13 @@
   });
 
   btnTrace.addEventListener("click", animateTrace);
-  scaleInput.addEventListener("input", updateReadouts);
+  btnSaveTerritory.addEventListener("click", saveCurrentTerritory);
+  gridVisibleInput.addEventListener("change", render);
+  gridSizeInput.addEventListener("input", render);
+  scaleInput.addEventListener("input", () => {
+    renderTerritoryList();
+    updateReadouts();
+  });
 
   presetButtons.forEach((btn) => {
     btn.addEventListener("click", () => loadPreset(btn.dataset.preset));
