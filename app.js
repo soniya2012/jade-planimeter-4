@@ -7,7 +7,9 @@
   const wheelTurnsEl = document.getElementById("wheel-turns");
   const vertexCountEl = document.getElementById("vertex-count");
   const totalCmEl = document.getElementById("total-cm");
+  const targetDiffEl = document.getElementById("target-diff");
   const scaleInput = document.getElementById("scale-input");
+  const targetAreaInput = document.getElementById("target-area");
   const gridVisibleInput = document.getElementById("grid-visible");
   const gridSnapInput = document.getElementById("grid-snap");
   const gridSizeInput = document.getElementById("grid-size");
@@ -129,6 +131,22 @@
       0
     );
     totalCmEl.textContent = (totalPx / (pxPerCm * pxPerCm)).toFixed(2);
+
+    const targetCm = Math.max(0.01, Number(targetAreaInput.value) || 50);
+    const diffCm = areaCm - targetCm;
+    const pct = (areaCm / targetCm) * 100;
+    const sign = diffCm >= 0 ? "+" : "";
+    targetDiffEl.textContent = `${pct.toFixed(1)}% (${sign}${diffCm.toFixed(1)})`;
+    const err = Math.abs(areaCm - targetCm) / targetCm;
+    if (areaCm === 0) {
+      targetDiffEl.style.color = "var(--muted)";
+    } else if (err <= 0.05) {
+      targetDiffEl.style.color = "var(--jade)";
+    } else if (err <= 0.2) {
+      targetDiffEl.style.color = "var(--brass)";
+    } else {
+      targetDiffEl.style.color = "var(--danger)";
+    }
   }
 
   function getGridSize() {
@@ -1237,6 +1255,7 @@
     renderTerritoryList();
     updateReadouts();
   });
+  targetAreaInput.addEventListener("input", updateReadouts);
 
   presetButtons.forEach((btn) => {
     btn.addEventListener("click", () => loadPreset(btn.dataset.preset));

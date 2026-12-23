@@ -35,6 +35,10 @@
           <span class="label">Total (cm²)</span>
           <span class="value" id="total-cm">0.00</span>
         </div>
+        <div class="readout">
+          <span class="label">vs Target</span>
+          <span class="value" id="target-diff">0.0%</span>
+        </div>
       </div>
     </header>
 
@@ -67,6 +71,10 @@
         <label class="scale-control">
           <span>px / cm</span>
           <input id="scale-input" type="number" min="10" max="200" step="1" value="38" />
+        </label>
+        <label class="scale-control">
+          <span>Target (cm²)</span>
+          <input id="target-area" type="number" min="1" max="5000" step="1" value="50" />
         </label>
         <div class="divider"></div>
         <span class="toolbar-label">Territories</span>
