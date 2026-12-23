@@ -35,6 +35,7 @@
     activeTerritoryId: null,
     nextTerritoryId: 1,
     isDrawing: false,
+    isClosed: false,
     isAnimating: false,
     animIndex: 0,
     pointer: { x: 0, y: 0 },
@@ -192,6 +193,48 @@
       if (intersect) inside = !inside;
     }
     return inside;
+  }
+
+  function orientation(a, b, c) {
+    return (b.y - a.y) * (c.x - b.x) - (b.x - a.x) * (c.y - b.y);
+  }
+
+  function onSegment(a, b, p) {
+    return (
+      p.x <= Math.max(a.x, b.x) + 1e-6 &&
+      p.x >= Math.min(a.x, b.x) - 1e-6 &&
+      p.y <= Math.max(a.y, b.y) + 1e-6 &&
+      p.y >= Math.min(a.y, b.y) - 1e-6
+    );
+  }
+
+  function segmentsIntersect(a, b, c, d) {
+    const o1 = orientation(a, b, c);
+    const o2 = orientation(a, b, d);
+    const o3 = orientation(c, d, a);
+    const o4 = orientation(c, d, b);
+
+    if (o1 * o2 < 0 && o3 * o4 < 0) return true;
+    if (Math.abs(o1) < 1e-6 && onSegment(a, b, c)) return true;
+    if (Math.abs(o2) < 1e-6 && onSegment(a, b, d)) return true;
+    if (Math.abs(o3) < 1e-6 && onSegment(c, d, a)) return true;
+    if (Math.abs(o4) < 1e-6 && onSegment(c, d, b)) return true;
+    return false;
+  }
+
+  function wouldSelfIntersect(pts, newPt, closing = false) {
+    const n = pts.length;
+    if (n < 3) return false;
+    const last = pts[n - 1];
+    // For closing edge (last -> pts[0]), skip both adjacent edges: (0,1) and (n-2,n-1)
+    const startIdx = closing ? 1 : 0;
+    const endIdx = n - 2;
+    for (let i = startIdx; i < endIdx; i++) {
+      if (segmentsIntersect(last, newPt, pts[i], pts[i + 1])) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function findTerritoryAt(pos) {
@@ -1067,6 +1110,7 @@
     }
 
     if (state.points.length > 0) {
+      state.isClosed = true;
       state.pointer = { ...state.points[0] };
       state.targetPointer = { ...state.points[0] };
     }
@@ -1107,10 +1151,39 @@
     }
 
     const pos = getCanvasPos(e);
+    if (state.isClosed) {
+      state.points = [];
+      state.isClosed = false;
+    }
+
+    // Detect closed path when clicking near the starting vertex
+    if (state.points.length >= 3) {
+      const start = state.points[0];
+      if (Math.hypot(pos.x - start.x, pos.y - start.y) <= 14) {
+        if (!wouldSelfIntersect(state.points, start, true)) {
+          state.isClosed = true;
+          state.isDrawing = false;
+          state.pointer = { ...start };
+          state.targetPointer = { ...start };
+          render();
+          return;
+        }
+        state.collisionFlash = 1;
+        return;
+      }
+    }
+
+    // Prevent invalid self-intersecting edges
+    if (wouldSelfIntersect(state.points, pos, false)) {
+      state.collisionFlash = 1;
+      return;
+    }
+
     state.activeTerritoryId = null;
     state.isDrawing = true;
     state.points.push(pos);
     state.pointer = pos;
+    state.targetPointer = pos;
     renderTerritoryList();
     render();
   });
@@ -1118,10 +1191,14 @@
   canvas.addEventListener("pointermove", (e) => {
     const pos = getCanvasPos(e);
     state.targetPointer = pos;
-    if (state.isDrawing) {
+    if (state.isDrawing && !state.isClosed) {
       const last = state.points[state.points.length - 1];
-      if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 6) {
-        state.points.push(pos);
+      if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 8) {
+        if (wouldSelfIntersect(state.points, pos, false)) {
+          state.collisionFlash = 1;
+        } else {
+          state.points.push(pos);
+        }
       }
     }
   });
@@ -1147,6 +1224,7 @@
 
   btnClear.addEventListener("click", () => {
     state.isAnimating = false;
+    state.isClosed = false;
     state.points = [];
     render();
   });
