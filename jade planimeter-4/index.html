@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jade Planimeter</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Jade Planimeter</h1>
+      </div>
+
+      <div class="readouts" aria-live="polite">
+        <div class="readout">
+          <span class="label">Area (px²)</span>
+          <span class="value" id="area-px">0</span>
+        </div>
+        <div class="readout">
+          <span class="label">Area (cm²)</span>
+          <span class="value" id="area-cm">0.00</span>
+        </div>
+        <div class="readout">
+          <span class="label">Wheel Turns</span>
+          <span class="value" id="wheel-turns">0.000</span>
+        </div>
+        <div class="readout">
+          <span class="label">Vertices</span>
+          <span class="value" id="vertex-count">0</span>
+        </div>
+        <div class="readout">
+          <span class="label">Total (cm²)</span>
+          <span class="value" id="total-cm">0.00</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <canvas id="planimeter-canvas"></canvas>
+
+      <aside class="toolbar" aria-label="Planimeter controls">
+        <button id="btn-trace" class="btn btn-primary" type="button">Animate Trace</button>
+        <button id="btn-clear" class="btn" type="button">Clear</button>
+        <div class="divider"></div>
+        <span class="toolbar-label">Presets</span>
+        <button class="btn preset-btn" data-preset="square" type="button">Square</button>
+        <button class="btn preset-btn" data-preset="circle" type="button">Circle</button>
+        <button class="btn preset-btn" data-preset="triangle" type="button">Triangle</button>
+        <button class="btn preset-btn" data-preset="lshape" type="button">L-Shape</button>
+        <div class="divider"></div>
+        <span class="toolbar-label">Grid</span>
+        <label class="toggle-control">
+          <span>Show Grid</span>
+          <input id="grid-visible" type="checkbox" checked />
+        </label>
+        <label class="toggle-control">
+          <span>Snap to Grid</span>
+          <input id="grid-snap" type="checkbox" />
+        </label>
+        <label class="scale-control">
+          <span>Grid (px)</span>
+          <input id="grid-size" type="number" min="8" max="96" step="4" value="24" />
+        </label>
+        <label class="scale-control">
+          <span>px / cm</span>
+          <input id="scale-input" type="number" min="10" max="200" step="1" value="38" />
+        </label>
+        <div class="divider"></div>
+        <span class="toolbar-label">Territories</span>
+        <div class="territory-form">
+          <input id="territory-name" type="text" placeholder="Territory name..." maxlength="24" />
+          <button id="btn-save-territory" class="btn" type="button">Save Territory</button>
+        </div>
+        <ul id="territory-list" class="territory-list" aria-label="Saved territories"></ul>
+        <p class="hint">Drag or click on the canvas to trace a closed shape. Save it to track multiple garden territories.</p>
+      </aside>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
