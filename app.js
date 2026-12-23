@@ -126,13 +126,155 @@
     return Math.min(96, Math.max(8, Number(gridSizeInput.value) || 24));
   }
 
-  function snapPoint(pos) {
-    if (!gridSnapInput.checked) return pos;
-    const g = getGridSize();
+  function getGridBounds() {
+    const pad = Math.min(44, Math.max(20, Math.min(state.width, state.height) * 0.055));
+    const inset = 8;
+    const left = pad + inset;
+    const top = pad + inset;
+    const right = Math.max(left + 40, state.width - pad - inset);
+    const bottom = Math.max(top + 40, state.height - pad - inset);
     return {
-      x: Math.round(pos.x / g) * g,
-      y: Math.round(pos.y / g) * g,
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
     };
+  }
+
+  function clampToBounds(pos) {
+    const b = getGridBounds();
+    return {
+      x: Math.min(b.right, Math.max(b.left, pos.x)),
+      y: Math.min(b.bottom, Math.max(b.top, pos.y)),
+    };
+  }
+
+  function snapPoint(pos) {
+    const clamped = clampToBounds(pos);
+    if (!gridSnapInput.checked) return clamped;
+    const b = getGridBounds();
+    const g = getGridSize();
+    const sx = b.left + Math.round((clamped.x - b.left) / g) * g;
+    const sy = b.top + Math.round((clamped.y - b.top) / g) * g;
+    return clampToBounds({ x: sx, y: sy });
+  }
+
+  function pointToCell(pos) {
+    const b = getGridBounds();
+    const g = getGridSize();
+    const col = Math.floor((pos.x - b.left) / g);
+    const row = Math.floor((pos.y - b.top) / g);
+    const maxCols = Math.max(0, Math.ceil(b.width / g) - 1);
+    const maxRows = Math.max(0, Math.ceil(b.height / g) - 1);
+    if (col < 0 || row < 0 || col > maxCols || row > maxRows) return null;
+    return { col, row, x: b.left + col * g, y: b.top + row * g, size: g };
+  }
+
+  function isPointInPolygon(pt, polygon) {
+    if (polygon.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const xi = polygon[i].x, yi = polygon[i].y;
+      const xj = polygon[j].x, yj = polygon[j].y;
+      const intersect =
+        yi > pt.y !== yj > pt.y &&
+        pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi || 1e-9) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function findTerritoryAt(pos) {
+    for (let i = state.territories.length - 1; i >= 0; i--) {
+      const t = state.territories[i];
+      if (isPointInPolygon(pos, t.points)) return t;
+    }
+    return null;
+  }
+
+  function drawGridOverlay() {
+    if (!gridVisibleInput.checked) return;
+    const b = getGridBounds();
+    const g = getGridSize();
+
+    ctx.save();
+    // Grid boundary highlight
+    ctx.strokeStyle = "rgba(56, 211, 159, 0.35)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(b.left, b.top, b.width, b.height);
+
+    // Highlight grid cells occupied by the active territory
+    const active = state.territories.find((t) => t.id === state.activeTerritoryId);
+    const activePoly = active ? active.points : state.points;
+    if (activePoly.length >= 3) {
+      const cols = Math.ceil(b.width / g);
+      const rows = Math.ceil(b.height / g);
+      ctx.fillStyle = "rgba(56, 211, 159, 0.08)";
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const cx = b.left + (c + 0.5) * g;
+          const cy = b.top + (r + 0.5) * g;
+          if (isPointInPolygon({ x: cx, y: cy }, activePoly)) {
+            ctx.fillRect(b.left + c * g, b.top + r * g, g, g);
+          }
+        }
+      }
+    }
+
+    // Hovered grid cell highlight
+    const cell = pointToCell(state.pointer);
+    if (cell) {
+      ctx.fillStyle = "rgba(212, 180, 106, 0.14)";
+      ctx.fillRect(cell.x, cell.y, cell.size, cell.size);
+      ctx.strokeStyle = "rgba(212, 180, 106, 0.65)";
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(cell.x + 0.5, cell.y + 0.5, cell.size - 1, cell.size - 1);
+    }
+
+    // Grid coordinate labels along top & left boundaries
+    const labelStep = g < 20 ? 2 : 1;
+    ctx.font = "500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillStyle = "rgba(134, 176, 162, 0.85)";
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    const cols = Math.floor(b.width / g);
+    for (let c = 0; c <= cols; c += labelStep) {
+      const x = b.left + c * g + g * 0.5;
+      if (x <= b.right) {
+        ctx.fillText(String(c), x, b.top - 10);
+      }
+    }
+
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    const rows = Math.floor(b.height / g);
+    for (let r = 0; r <= rows; r += labelStep) {
+      const y = b.top + r * g + g * 0.5;
+      if (y <= b.bottom) {
+        ctx.fillText(String(r), b.left - 12, y);
+      }
+    }
+
+    // Floating coordinate badge near hovered cell
+    if (cell) {
+      const text = `(${cell.col}, ${cell.row})`;
+      const bx = Math.min(b.right - 56, cell.x + cell.size + 6);
+      const by = Math.max(b.top + 4, cell.y - 4);
+      ctx.fillStyle = "rgba(7, 20, 17, 0.86)";
+      ctx.fillRect(bx, by, 52, 18);
+      ctx.strokeStyle = "rgba(56, 211, 159, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, 52, 18);
+      ctx.fillStyle = "#38d39f";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, bx + 26, by + 9);
+    }
+
+    ctx.restore();
   }
 
   function getCentroid(pts) {
@@ -544,6 +686,7 @@
   function render() {
     ctx.clearRect(0, 0, state.width, state.height);
     drawTerraceGarden();
+    drawGridOverlay();
     drawTerritories();
     drawShape();
     drawPlanimeter(state.pointer);
@@ -622,10 +765,23 @@
 
   canvas.addEventListener("pointerdown", (e) => {
     state.isAnimating = false;
+    const rawRect = canvas.getBoundingClientRect();
+    const rawPos = { x: e.clientX - rawRect.left, y: e.clientY - rawRect.top };
+    const hit = findTerritoryAt(rawPos);
+    if (hit && state.points.length === 0) {
+      state.activeTerritoryId = hit.id;
+      state.pointer = clampToBounds(rawPos);
+      renderTerritoryList();
+      render();
+      return;
+    }
+
     const pos = getCanvasPos(e);
+    state.activeTerritoryId = null;
     state.isDrawing = true;
     state.points.push(pos);
     state.pointer = pos;
+    renderTerritoryList();
     render();
   });
 
