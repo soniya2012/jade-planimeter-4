@@ -46,6 +46,9 @@
     wheelAngle2: 0,
     lastTarget: null,
     pulsePhase: 0,
+    keys: new Set(),
+    targetPointer: { x: 0, y: 0 },
+    collisionFlash: 0,
   };
 
   function resize() {
@@ -67,6 +70,7 @@
 
     if (state.points.length === 0) {
       state.pointer = { x: state.width * 0.5, y: state.height * 0.5 };
+      state.targetPointer = { ...state.pointer };
     }
     render();
   }
@@ -202,29 +206,105 @@
     if (!gridVisibleInput.checked) return;
     const b = getGridBounds();
     const g = getGridSize();
+    const cols = Math.floor(b.width / g);
+    const rows = Math.floor(b.height / g);
 
     ctx.save();
-    // Grid boundary highlight
+    // Grid boundary highlight with corner brackets
     ctx.strokeStyle = "rgba(56, 211, 159, 0.35)";
     ctx.lineWidth = 1.5;
     ctx.strokeRect(b.left, b.top, b.width, b.height);
 
-    // Highlight grid cells occupied by the active territory
+    const br = 14;
+    ctx.strokeStyle = "rgba(212, 180, 106, 0.85)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    // Top-left
+    ctx.moveTo(b.left, b.top + br);
+    ctx.lineTo(b.left, b.top);
+    ctx.lineTo(b.left + br, b.top);
+    // Top-right
+    ctx.moveTo(b.right - br, b.top);
+    ctx.lineTo(b.right, b.top);
+    ctx.lineTo(b.right, b.top + br);
+    // Bottom-right
+    ctx.moveTo(b.right, b.bottom - br);
+    ctx.lineTo(b.right, b.bottom);
+    ctx.lineTo(b.right - br, b.bottom);
+    // Bottom-left
+    ctx.moveTo(b.left + br, b.bottom);
+    ctx.lineTo(b.left, b.bottom);
+    ctx.lineTo(b.left, b.bottom - br);
+    ctx.stroke();
+
+    // Shade territory cells for saved territories using their own colors
+    for (const t of state.territories) {
+      if (t.points.length < 3) continue;
+      const isActive = t.id === state.activeTerritoryId;
+      ctx.fillStyle = isActive ? "rgba(56, 211, 159, 0.14)" : t.color.fill;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const cx = b.left + (c + 0.5) * g;
+          const cy = b.top + (r + 0.5) * g;
+          if (isPointInPolygon({ x: cx, y: cy }, t.points)) {
+            ctx.fillRect(b.left + c * g, b.top + r * g, g, g);
+            if (isActive) {
+              ctx.fillStyle = "rgba(56, 211, 159, 0.45)";
+              ctx.fillRect(cx - 1, cy - 1, 2, 2);
+              ctx.fillStyle = "rgba(56, 211, 159, 0.14)";
+            }
+          }
+        }
+      }
+    }
+
+    // Active traced shape territory cells & exposed cell boundary visualization
     const active = state.territories.find((t) => t.id === state.activeTerritoryId);
     const activePoly = active ? active.points : state.points;
     if (activePoly.length >= 3) {
-      const cols = Math.ceil(b.width / g);
-      const rows = Math.ceil(b.height / g);
-      ctx.fillStyle = "rgba(56, 211, 159, 0.08)";
+      const occupied = new Set();
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           const cx = b.left + (c + 0.5) * g;
           const cy = b.top + (r + 0.5) * g;
           if (isPointInPolygon({ x: cx, y: cy }, activePoly)) {
-            ctx.fillRect(b.left + c * g, b.top + r * g, g, g);
+            occupied.add(`${c},${r}`);
+            if (!active) {
+              ctx.fillStyle = "rgba(56, 211, 159, 0.11)";
+              ctx.fillRect(b.left + c * g, b.top + r * g, g, g);
+              ctx.fillStyle = "rgba(56, 211, 159, 0.4)";
+              ctx.fillRect(cx - 1, cy - 1, 2, 2);
+            }
           }
         }
       }
+
+      // Draw crisp boundary visualization along exposed edges of occupied territory cells
+      ctx.strokeStyle = "rgba(212, 180, 106, 0.78)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (const key of occupied) {
+        const [c, r] = key.split(",").map(Number);
+        const x = b.left + c * g;
+        const y = b.top + r * g;
+        if (!occupied.has(`${c},${r - 1}`)) {
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + g, y);
+        }
+        if (!occupied.has(`${c + 1},${r}`)) {
+          ctx.moveTo(x + g, y);
+          ctx.lineTo(x + g, y + g);
+        }
+        if (!occupied.has(`${c},${r + 1}`)) {
+          ctx.moveTo(x, y + g);
+          ctx.lineTo(x + g, y + g);
+        }
+        if (!occupied.has(`${c - 1},${r}`)) {
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y + g);
+        }
+      }
+      ctx.stroke();
     }
 
     // Hovered grid cell highlight
@@ -237,30 +317,33 @@
       ctx.strokeRect(cell.x + 0.5, cell.y + 0.5, cell.size - 1, cell.size - 1);
     }
 
-    // Grid coordinate labels along top & left boundaries
+    // Grid coordinate header labels along top & left boundaries
     const labelStep = g < 20 ? 2 : 1;
     ctx.font = "500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-    ctx.fillStyle = "rgba(134, 176, 162, 0.85)";
+    ctx.fillStyle = "rgba(134, 176, 162, 0.9)";
 
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    const cols = Math.floor(b.width / g);
-    for (let c = 0; c <= cols; c += labelStep) {
+    for (let c = 0; c < cols; c += labelStep) {
       const x = b.left + c * g + g * 0.5;
-      if (x <= b.right) {
-        ctx.fillText(String(c), x, b.top - 10);
-      }
+      ctx.fillText(String(c), x, b.top - 10);
     }
 
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    const rows = Math.floor(b.height / g);
-    for (let r = 0; r <= rows; r += labelStep) {
+    for (let r = 0; r < rows; r += labelStep) {
       const y = b.top + r * g + g * 0.5;
-      if (y <= b.bottom) {
-        ctx.fillText(String(r), b.left - 12, y);
-      }
+      ctx.fillText(String(r), b.left - 12, y);
     }
+
+    // Origin & max boundary coordinate stamps
+    ctx.fillStyle = "rgba(212, 180, 106, 0.85)";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("(0,0)", b.left - 8, b.top - 8);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(`(${Math.max(0, cols - 1)},${Math.max(0, rows - 1)})`, b.right + 4, b.bottom + 4);
 
     // Floating coordinate badge near hovered cell
     if (cell) {
@@ -787,6 +870,83 @@
     ctx.restore();
   }
 
+  function drawJadeTabletNode(x, y, size, phase, label, isPrimary) {
+    const pulse = 0.5 + 0.5 * Math.sin(phase);
+    const half = size * 0.5;
+    const r = 6;
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Animated emerald glow behind the jade tablet
+    const glowR = size * (isPrimary ? 1.45 + pulse * 0.25 : 1.25 + pulse * 0.18);
+    const glow = ctx.createRadialGradient(0, 0, size * 0.2, 0, 0, glowR);
+    glow.addColorStop(0, `rgba(56, 211, 159, ${isPrimary ? 0.36 : 0.24})`);
+    glow.addColorStop(1, "rgba(56, 211, 159, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tablet drop shadow
+    ctx.fillStyle = "rgba(4, 14, 11, 0.65)";
+    ctx.beginPath();
+    ctx.roundRect(-half + 2, -half + 4, size, size, r);
+    ctx.fill();
+
+    // Carved jade tablet body
+    const tGrad = ctx.createLinearGradient(-half, -half, half, half);
+    tGrad.addColorStop(0, "#248f6c");
+    tGrad.addColorStop(0.5, "#155943");
+    tGrad.addColorStop(1, "#0b3327");
+    ctx.fillStyle = tGrad;
+    ctx.strokeStyle = "#d4b46a";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-half, -half, size, size, r);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner engraved brass inlay frame
+    ctx.strokeStyle = "rgba(212, 180, 106, 0.5)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(-half + 4, -half + 4, size - 8, size - 8, 3);
+    ctx.stroke();
+
+    // Rotating jade seal ring inside tablet
+    ctx.save();
+    ctx.rotate(isPrimary ? phase * 0.45 : -phase * 0.32);
+    ctx.strokeStyle = "rgba(56, 211, 159, 0.85)";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(0, 0, half * 0.48, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Center cabochon pin
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+    ctx.fillStyle = isPrimary ? "#38d39f" : "#d4b46a";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-1.2, -1.2, 1.4, 0, Math.PI * 2);
+    ctx.fillStyle = "#e6f6f0";
+    ctx.fill();
+
+    if (label) {
+      ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.fillStyle = "rgba(230, 246, 240, 0.9)";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(label, 0, half + 5);
+    }
+
+    ctx.restore();
+  }
+
   function drawPlanimeter(target) {
     if (state.lastTarget) {
       const dx = target.x - state.lastTarget.x;
@@ -819,17 +979,25 @@
     const armAngle2 = Math.atan2(target.y - elbow.y, target.x - elbow.x);
     drawMechanicalWheel(w2x, w2y, armAngle2, state.wheelAngle2, "W2");
 
-    // Three pivot points: Pole Anchor, Central Elbow Pivot, Tracer Lens Pivot
-    drawPivotPoint(state.pole.x, state.pole.y, 11, state.pulsePhase, false);
-    drawPivotPoint(elbow.x, elbow.y, 10, state.pulsePhase + 1.2, true);
+    // Two Jade-Tablet Nodes: Fixed Pole Tablet & Central Elbow Tablet
+    drawJadeTabletNode(state.pole.x, state.pole.y, 34, state.pulsePhase, "NODE A", false);
+    drawJadeTabletNode(elbow.x, elbow.y, 30, state.pulsePhase + 1.2, "NODE B", true);
 
     // Tracer lens reticle
+    const hitFlash = state.collisionFlash > 0.01;
+    if (hitFlash) {
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, 14 + (1 - state.collisionFlash) * 10, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(224, 108, 117, ${state.collisionFlash * 0.85})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
     ctx.beginPath();
     ctx.arc(target.x, target.y, 8, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(56, 211, 159, 0.2)";
+    ctx.fillStyle = hitFlash ? "rgba(224, 108, 117, 0.28)" : "rgba(56, 211, 159, 0.2)";
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = "#e6f6f0";
+    ctx.strokeStyle = hitFlash ? "#e06c75" : "#e6f6f0";
     ctx.stroke();
 
     ctx.strokeStyle = "rgba(56, 211, 159, 0.9)";
@@ -900,6 +1068,7 @@
 
     if (state.points.length > 0) {
       state.pointer = { ...state.points[0] };
+      state.targetPointer = { ...state.points[0] };
     }
     render();
   }
@@ -948,14 +1117,28 @@
 
   canvas.addEventListener("pointermove", (e) => {
     const pos = getCanvasPos(e);
-    state.pointer = pos;
+    state.targetPointer = pos;
     if (state.isDrawing) {
       const last = state.points[state.points.length - 1];
       if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 6) {
         state.points.push(pos);
       }
     }
-    render();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.target && ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
+    const key = e.key.toLowerCase();
+    if (["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d"].includes(key)) {
+      e.preventDefault();
+      state.isAnimating = false;
+      state.keys.add(key);
+    }
+    if (key === "shift") state.keys.add("shift");
+  });
+
+  window.addEventListener("keyup", (e) => {
+    state.keys.delete(e.key.toLowerCase());
   });
 
   window.addEventListener("pointerup", () => {
@@ -985,9 +1168,48 @@
   resize();
   loadPreset("square");
 
+  function updateMovement() {
+    let vx = 0;
+    let vy = 0;
+    if (state.keys.has("arrowleft") || state.keys.has("a")) vx -= 1;
+    if (state.keys.has("arrowright") || state.keys.has("d")) vx += 1;
+    if (state.keys.has("arrowup") || state.keys.has("w")) vy -= 1;
+    if (state.keys.has("arrowdown") || state.keys.has("s")) vy += 1;
+
+    if (vx !== 0 || vy !== 0) {
+      const len = Math.hypot(vx, vy);
+      const speed = state.keys.has("shift") ? 7.5 : 4.0;
+      const next = {
+        x: state.targetPointer.x + (vx / len) * speed,
+        y: state.targetPointer.y + (vy / len) * speed,
+      };
+      const clamped = clampToBounds(next);
+      if (clamped.x !== next.x || clamped.y !== next.y) {
+        state.collisionFlash = 1;
+      }
+      state.targetPointer = clamped;
+    }
+
+    // Smoothly interpolate pointer toward targetPointer
+    const ease = 0.22;
+    const dx = state.targetPointer.x - state.pointer.x;
+    const dy = state.targetPointer.y - state.pointer.y;
+    if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+      state.pointer = {
+        x: state.pointer.x + dx * ease,
+        y: state.pointer.y + dy * ease,
+      };
+    }
+
+    if (state.collisionFlash > 0) {
+      state.collisionFlash = Math.max(0, state.collisionFlash - 0.06);
+    }
+  }
+
   function ambientLoop() {
     state.pulsePhase += 0.04;
     if (!state.isAnimating) {
+      updateMovement();
       render();
     }
     requestAnimationFrame(ambientLoop);
