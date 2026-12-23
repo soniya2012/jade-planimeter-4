@@ -1,0 +1,504 @@
+(() => {
+  const canvas = document.getElementById("planimeter-canvas");
+  const ctx = canvas.getContext("2d");
+
+  const areaPxEl = document.getElementById("area-px");
+  const areaCmEl = document.getElementById("area-cm");
+  const wheelTurnsEl = document.getElementById("wheel-turns");
+  const vertexCountEl = document.getElementById("vertex-count");
+  const scaleInput = document.getElementById("scale-input");
+  const btnTrace = document.getElementById("btn-trace");
+  const btnClear = document.getElementById("btn-clear");
+  const presetButtons = document.querySelectorAll(".preset-btn");
+
+  const state = {
+    width: 0,
+    height: 0,
+    dpr: 1,
+    points: [],
+    isDrawing: false,
+    isAnimating: false,
+    animIndex: 0,
+    pointer: { x: 0, y: 0 },
+    pole: { x: 140, y: 140 },
+    poleArmLen: 220,
+    tracerArmLen: 220,
+    wheelRadius: 14,
+  };
+
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    state.dpr = window.devicePixelRatio || 1;
+    state.width = rect.width;
+    state.height = rect.height;
+    canvas.width = Math.max(1, Math.floor(rect.width * state.dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * state.dpr));
+    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+
+    state.pole = {
+      x: Math.max(80, state.width * 0.16),
+      y: Math.max(80, state.height * 0.78),
+    };
+    const arm = Math.min(Math.max(180, Math.hypot(state.width, state.height) * 0.34), 380);
+    state.poleArmLen = arm;
+    state.tracerArmLen = arm;
+
+    if (state.points.length === 0) {
+      state.pointer = { x: state.width * 0.5, y: state.height * 0.5 };
+    }
+    render();
+  }
+
+  function computeSignedArea(pts) {
+    if (pts.length < 3) return 0;
+    let sum = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      sum += a.x * b.y - b.x * a.y;
+    }
+    return 0.5 * sum;
+  }
+
+  function solveElbow(pole, target, r1, r2) {
+    const dx = target.x - pole.x;
+    const dy = target.y - pole.y;
+    let d = Math.hypot(dx, dy);
+    const maxReach = r1 + r2 - 0.5;
+    const minReach = Math.abs(r1 - r2) + 0.5;
+
+    if (d > maxReach) d = maxReach;
+    if (d < minReach) d = minReach;
+
+    const a = (r1 * r1 - r2 * r2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, r1 * r1 - a * a));
+    const ux = dx / (Math.hypot(dx, dy) || 1);
+    const uy = dy / (Math.hypot(dx, dy) || 1);
+
+    const mx = pole.x + a * ux;
+    const my = pole.y + a * uy;
+
+    return {
+      x: mx - h * uy,
+      y: my + h * ux,
+    };
+  }
+
+  function updateReadouts() {
+    const signedArea = computeSignedArea(state.points);
+    const areaPx = Math.abs(signedArea);
+    const pxPerCm = Math.max(1, Number(scaleInput.value) || 38);
+    const areaCm = areaPx / (pxPerCm * pxPerCm);
+    const wheelCircumference = 2 * Math.PI * state.wheelRadius;
+    const wheelTurns = signedArea / (state.tracerArmLen * wheelCircumference);
+
+    areaPxEl.textContent = Math.round(areaPx).toLocaleString();
+    areaCmEl.textContent = areaCm.toFixed(2);
+    wheelTurnsEl.textContent = wheelTurns.toFixed(3);
+    vertexCountEl.textContent = String(state.points.length);
+  }
+
+  function drawTerraceGarden() {
+    const w = state.width;
+    const h = state.height;
+    const pad = Math.min(44, Math.max(20, Math.min(w, h) * 0.055));
+
+    // Outer garden lawn / deep emerald moss ground
+    const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.45, Math.min(w, h) * 0.1, w * 0.5, h * 0.5, Math.max(w, h) * 0.85);
+    bgGrad.addColorStop(0, "#103228");
+    bgGrad.addColorStop(0.65, "#0a211b");
+    bgGrad.addColorStop(1, "#05120f");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle stone courtyard terrace floor
+    const tx = pad;
+    const ty = pad;
+    const tw = Math.max(40, w - pad * 2);
+    const th = Math.max(40, h - pad * 2);
+
+    ctx.save();
+    ctx.fillStyle = "#0e2921";
+    ctx.fillRect(tx, ty, tw, th);
+
+    // Courtyard jade-stone tile grid
+    const tile = 48;
+    ctx.strokeStyle = "rgba(126, 200, 168, 0.075)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = tx; x <= tx + tw; x += tile) {
+      ctx.moveTo(x, ty);
+      ctx.lineTo(x, ty + th);
+    }
+    for (let y = ty; y <= ty + th; y += tile) {
+      ctx.moveTo(tx, y);
+      ctx.lineTo(tx + tw, y);
+    }
+    ctx.stroke();
+
+    // Inner stone border (imperial stepped balustrade line)
+    ctx.strokeStyle = "rgba(212, 180, 106, 0.42)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(tx, ty, tw, th);
+
+    ctx.strokeStyle = "rgba(56, 211, 159, 0.2)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(tx + 8, ty + 8, Math.max(0, tw - 16), Math.max(0, th - 16));
+
+    // Fine inlaid drafting grid inside the inner courtyard
+    const minor = 24;
+    ctx.strokeStyle = "rgba(56, 211, 159, 0.05)";
+    ctx.beginPath();
+    for (let x = tx + 8; x <= tx + tw - 8; x += minor) {
+      ctx.moveTo(x, ty + 8);
+      ctx.lineTo(x, ty + th - 8);
+    }
+    for (let y = ty + 8; y <= ty + th - 8; y += minor) {
+      ctx.moveTo(tx + 8, y);
+      ctx.lineTo(tx + tw - 8, y);
+    }
+    ctx.stroke();
+
+    // Tranquil reflecting lotus pond in the top-right terrace corner
+    const pondR = Math.min(w, h) * 0.14;
+    const pondX = tx + tw - pondR * 0.9;
+    const pondY = ty + pondR * 0.85;
+    if (pondR > 30) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(pondX, pondY, pondR * 1.15, pondR * 0.82, -0.18, 0, Math.PI * 2);
+      const waterGrad = ctx.createRadialGradient(pondX - pondR * 0.2, pondY - pondR * 0.2, 6, pondX, pondY, pondR * 1.2);
+      waterGrad.addColorStop(0, "rgba(44, 138, 124, 0.42)");
+      waterGrad.addColorStop(0.7, "rgba(17, 68, 62, 0.55)");
+      waterGrad.addColorStop(1, "rgba(8, 36, 33, 0.7)");
+      ctx.fillStyle = waterGrad;
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(154, 178, 166, 0.32)";
+      ctx.stroke();
+
+      // Gentle concentric water ripples
+      ctx.strokeStyle = "rgba(160, 235, 210, 0.14)";
+      ctx.lineWidth = 1;
+      for (const rr of [0.32, 0.54, 0.74]) {
+        ctx.beginPath();
+        ctx.ellipse(pondX + 6, pondY + 4, pondR * rr, pondR * rr * 0.7, -0.18, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Lotus pads
+      const pads = [
+        { dx: -pondR * 0.38, dy: pondR * 0.18, r: 12, notch: 0.4 },
+        { dx: pondR * 0.28, dy: -pondR * 0.16, r: 14, notch: -1.1 },
+        { dx: -pondR * 0.08, dy: -pondR * 0.28, r: 10, notch: 1.8 },
+      ];
+      for (const p of pads) {
+        ctx.beginPath();
+        ctx.moveTo(pondX + p.dx, pondY + p.dy);
+        ctx.arc(pondX + p.dx, pondY + p.dy, p.r, p.notch + 0.35, p.notch + Math.PI * 2 - 0.15);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(42, 132, 92, 0.78)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(116, 218, 172, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      // Soft lotus blossom
+      const bx = pondX + pondR * 0.28;
+      const by = pondY - pondR * 0.16;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.ellipse(bx + Math.cos(a) * 5, by + Math.sin(a) * 5, 5, 2.5, a, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(244, 194, 206, 0.85)";
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(bx, by, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#e8c872";
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Perimeter imperial garden shrubs (pruned jade bushes)
+    const shrubs = [
+      { x: tx + 18, y: ty + 18, r: 22 },
+      { x: tx + 52, y: ty + 12, r: 14 },
+      { x: tx + 12, y: ty + 52, r: 15 },
+      { x: tx + tw - 18, y: ty + th - 18, r: 24 },
+      { x: tx + tw - 54, y: ty + th - 14, r: 16 },
+      { x: tx + tw - 14, y: ty + th - 56, r: 15 },
+    ];
+    for (const s of shrubs) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(20, 74, 56, 0.72)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(s.x - s.r * 0.22, s.y - s.r * 0.22, s.r * 0.62, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(42, 128, 96, 0.48)";
+      ctx.fill();
+    }
+
+    // Four corner imperial stone lanterns with warm amber glow
+    const corners = [
+      { x: tx, y: ty },
+      { x: tx + tw, y: ty },
+      { x: tx + tw, y: ty + th },
+      { x: tx, y: ty + th },
+    ];
+    for (const c of corners) {
+      const glow = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, 32);
+      glow.addColorStop(0, "rgba(245, 204, 118, 0.45)");
+      glow.addColorStop(1, "rgba(245, 204, 118, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 32, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#d4b46a";
+      ctx.strokeStyle = "#0a1c17";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Bamboo stalks accenting the lower-left edge
+    const bambooBases = [tx - 6, tx + 6, tx + 18];
+    for (let i = 0; i < bambooBases.length; i++) {
+      const bx = bambooBases[i];
+      const by = ty + th * (0.42 + i * 0.06);
+      ctx.strokeStyle = "rgba(68, 168, 120, 0.55)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(bx, ty + th - 6);
+      ctx.quadraticCurveTo(bx - 12, by + 40, bx - 4, by);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(86, 196, 140, 0.5)";
+      ctx.beginPath();
+      ctx.ellipse(bx + 6, by + 18, 11, 3, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(bx - 12, by + 42, 10, 2.8, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function drawShape() {
+    if (state.points.length === 0) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(state.points[0].x, state.points[0].y);
+    for (let i = 1; i < state.points.length; i++) {
+      ctx.lineTo(state.points[i].x, state.points[i].y);
+    }
+    if (state.points.length >= 3) {
+      ctx.closePath();
+      ctx.fillStyle = "rgba(56, 211, 159, 0.14)";
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = "#38d39f";
+    ctx.lineWidth = 2.2;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    const start = state.points[0];
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#d4b46a";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPlanimeter(target) {
+    const elbow = solveElbow(state.pole, target, state.poleArmLen, state.tracerArmLen);
+
+    ctx.save();
+    // Pole arm
+    ctx.beginPath();
+    ctx.moveTo(state.pole.x, state.pole.y);
+    ctx.lineTo(elbow.x, elbow.y);
+    ctx.strokeStyle = "#b89652";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    // Tracer arm
+    ctx.beginPath();
+    ctx.moveTo(elbow.x, elbow.y);
+    ctx.lineTo(target.x, target.y);
+    ctx.strokeStyle = "#d4b46a";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    // Integrating wheel at midpoint of tracer arm
+    const wx = (elbow.x + target.x) * 0.5;
+    const wy = (elbow.y + target.y) * 0.5;
+    const angle = Math.atan2(target.y - elbow.y, target.x - elbow.x);
+    ctx.save();
+    ctx.translate(wx, wy);
+    ctx.rotate(angle);
+    ctx.fillStyle = "#163b31";
+    ctx.strokeStyle = "#38d39f";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-10, -4, 20, 8);
+    ctx.strokeRect(-10, -4, 20, 8);
+    ctx.restore();
+
+    // Pole anchor
+    ctx.beginPath();
+    ctx.arc(state.pole.x, state.pole.y, 10, 0, Math.PI * 2);
+    ctx.fillStyle = "#0d221c";
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#d4b46a";
+    ctx.stroke();
+
+    // Elbow joint
+    ctx.beginPath();
+    ctx.arc(elbow.x, elbow.y, 7, 0, Math.PI * 2);
+    ctx.fillStyle = "#38d39f";
+    ctx.fill();
+
+    // Tracer lens
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, 6, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(56, 211, 159, 0.28)";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#e6f6f0";
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, state.width, state.height);
+    drawTerraceGarden();
+    drawShape();
+    drawPlanimeter(state.pointer);
+    updateReadouts();
+  }
+
+  function getCanvasPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+    };
+  }
+
+  function loadPreset(name) {
+    state.isAnimating = false;
+    const cx = state.width * 0.56;
+    const cy = state.height * 0.48;
+    const r = Math.min(state.width, state.height) * 0.22;
+
+    if (name === "square") {
+      state.points = [
+        { x: cx - r, y: cy - r },
+        { x: cx + r, y: cy - r },
+        { x: cx + r, y: cy + r },
+        { x: cx - r, y: cy + r },
+      ];
+    } else if (name === "triangle") {
+      state.points = [
+        { x: cx, y: cy - r * 1.1 },
+        { x: cx + r * 1.15, y: cy + r * 0.85 },
+        { x: cx - r * 1.15, y: cy + r * 0.85 },
+      ];
+    } else if (name === "lshape") {
+      state.points = [
+        { x: cx - r, y: cy - r },
+        { x: cx, y: cy - r },
+        { x: cx, y: cy },
+        { x: cx + r, y: cy },
+        { x: cx + r, y: cy + r },
+        { x: cx - r, y: cy + r },
+      ];
+    } else if (name === "circle") {
+      const steps = 64;
+      state.points = Array.from({ length: steps }, (_, i) => {
+        const a = (i / steps) * Math.PI * 2;
+        return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
+      });
+    }
+
+    if (state.points.length > 0) {
+      state.pointer = { ...state.points[0] };
+    }
+    render();
+  }
+
+  function animateTrace() {
+    if (state.points.length < 2) return;
+    state.isAnimating = true;
+    state.animIndex = 0;
+
+    function step() {
+      if (!state.isAnimating) return;
+      state.pointer = state.points[state.animIndex % state.points.length];
+      render();
+      state.animIndex += 1;
+      if (state.animIndex <= state.points.length) {
+        requestAnimationFrame(step);
+      } else {
+        state.isAnimating = false;
+      }
+    }
+
+    requestAnimationFrame(step);
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    state.isAnimating = false;
+    const pos = getCanvasPos(e);
+    state.isDrawing = true;
+    state.points.push(pos);
+    state.pointer = pos;
+    render();
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const pos = getCanvasPos(e);
+    state.pointer = pos;
+    if (state.isDrawing) {
+      const last = state.points[state.points.length - 1];
+      if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 6) {
+        state.points.push(pos);
+      }
+    }
+    render();
+  });
+
+  window.addEventListener("pointerup", () => {
+    state.isDrawing = false;
+  });
+
+  btnClear.addEventListener("click", () => {
+    state.isAnimating = false;
+    state.points = [];
+    render();
+  });
+
+  btnTrace.addEventListener("click", animateTrace);
+  scaleInput.addEventListener("input", updateReadouts);
+
+  presetButtons.forEach((btn) => {
+    btn.addEventListener("click", () => loadPreset(btn.dataset.preset));
+  });
+
+  window.addEventListener("resize", resize);
+  resize();
+  loadPreset("square");
+})();
