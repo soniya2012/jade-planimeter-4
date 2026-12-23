@@ -42,6 +42,10 @@
     poleArmLen: 220,
     tracerArmLen: 220,
     wheelRadius: 14,
+    wheelAngle1: 0,
+    wheelAngle2: 0,
+    lastTarget: null,
+    pulsePhase: 0,
   };
 
   function resize() {
@@ -620,64 +624,221 @@
     ctx.restore();
   }
 
+  function drawMechanicalWheel(x, y, armAngle, spinAngle, label) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(armAngle);
+
+    // Outer jade-rimmed carriage shadow
+    ctx.fillStyle = "rgba(4, 16, 13, 0.55)";
+    ctx.fillRect(-13, -11, 26, 22);
+
+    // Brass axle bracket
+    ctx.fillStyle = "#163b31";
+    ctx.strokeStyle = "#d4b46a";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-12, -8, 24, 16);
+    ctx.strokeRect(-12, -8, 24, 16);
+
+    // Spinning boundary wheel face (top-down banded cylinder effect)
+    const ticks = 8;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-10, -5.5, 20, 11);
+    ctx.clip();
+    const wGrad = ctx.createLinearGradient(0, -6, 0, 6);
+    wGrad.addColorStop(0, "#1d6b52");
+    wGrad.addColorStop(0.5, "#38d39f");
+    wGrad.addColorStop(1, "#124234");
+    ctx.fillStyle = wGrad;
+    ctx.fillRect(-10, -5.5, 20, 11);
+
+    ctx.strokeStyle = "rgba(7, 20, 17, 0.72)";
+    ctx.lineWidth = 1.5;
+    for (let i = -2; i <= ticks; i++) {
+      const offset = ((i * 5 + (spinAngle * 6)) % 28 + 28) % 28 - 14;
+      ctx.beginPath();
+      ctx.moveTo(offset, -6);
+      ctx.lineTo(offset, 6);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Rim outline
+    ctx.strokeStyle = "#e6f6f0";
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(-10, -5.5, 20, 11);
+
+    // Center rivet
+    ctx.beginPath();
+    ctx.arc(0, 0, 2, 0, Math.PI * 2);
+    ctx.fillStyle = "#d4b46a";
+    ctx.fill();
+
+    if (label) {
+      ctx.rotate(-armAngle);
+      ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.fillStyle = "rgba(212, 180, 106, 0.85)";
+      ctx.textAlign = "center";
+      ctx.fillText(label, 0, -14);
+    }
+
+    ctx.restore();
+  }
+
+  function drawPivotPoint(x, y, radius, phase, isCentral) {
+    const pulse = 0.5 + 0.5 * Math.sin(phase);
+    ctx.save();
+
+    // Animated jade aura
+    const auraR = radius * (isCentral ? 2.4 + pulse * 0.6 : 1.9 + pulse * 0.35);
+    const glow = ctx.createRadialGradient(x, y, radius * 0.4, x, y, auraR);
+    glow.addColorStop(0, `rgba(56, 211, 159, ${isCentral ? 0.38 : 0.24})`);
+    glow.addColorStop(1, "rgba(56, 211, 159, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y, auraR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating outer brass filigree ring
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(isCentral ? phase * 0.35 : -phase * 0.25);
+    ctx.strokeStyle = "rgba(212, 180, 106, 0.72)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Main pivot housing
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#0d221c";
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#d4b46a";
+    ctx.stroke();
+
+    // Jade cabochon core
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 0.52, 0, Math.PI * 2);
+    ctx.fillStyle = isCentral ? "#38d39f" : "#229e76";
+    ctx.fill();
+
+    // Specular highlight
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.16, y - radius * 0.16, radius * 0.18, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(230, 246, 240, 0.75)";
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawMechanicalArm(x1, y1, x2, y2, thickness) {
+    ctx.save();
+    // Drop shadow
+    ctx.beginPath();
+    ctx.moveTo(x1, y1 + 3);
+    ctx.lineTo(x2, y2 + 3);
+    ctx.strokeStyle = "rgba(4, 16, 13, 0.45)";
+    ctx.lineWidth = thickness + 4;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    // Outer brass girder
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = "#b89652";
+    ctx.lineWidth = thickness + 2;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    // Inner jade inlay channel
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = "#163b31";
+    ctx.lineWidth = Math.max(2, thickness - 3);
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    // Luminous jade spine
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = "rgba(56, 211, 159, 0.65)";
+    ctx.lineWidth = 1.4;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    // Decorative rivets along the arm
+    for (const t of [0.22, 0.78]) {
+      const rx = x1 + (x2 - x1) * t;
+      const ry = y1 + (y2 - y1) * t;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 1.8, 0, Math.PI * 2);
+      ctx.fillStyle = "#e6f6f0";
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function drawPlanimeter(target) {
+    if (state.lastTarget) {
+      const dx = target.x - state.lastTarget.x;
+      const dy = target.y - state.lastTarget.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0.01) {
+        const dir = dx >= 0 ? 1 : -1;
+        state.wheelAngle1 += (dist / state.wheelRadius) * 0.45 * dir;
+        state.wheelAngle2 += (dist / state.wheelRadius) * 0.85 * dir;
+      }
+    }
+    state.lastTarget = { x: target.x, y: target.y };
+
     const elbow = solveElbow(state.pole, target, state.poleArmLen, state.tracerArmLen);
 
     ctx.save();
-    // Pole arm
-    ctx.beginPath();
-    ctx.moveTo(state.pole.x, state.pole.y);
-    ctx.lineTo(elbow.x, elbow.y);
-    ctx.strokeStyle = "#b89652";
-    ctx.lineWidth = 7;
-    ctx.lineCap = "round";
-    ctx.stroke();
+    // Mechanical connecting arms (Pole Arm & Tracer Arm)
+    drawMechanicalArm(state.pole.x, state.pole.y, elbow.x, elbow.y, 9);
+    drawMechanicalArm(elbow.x, elbow.y, target.x, target.y, 7);
 
-    // Tracer arm
-    ctx.beginPath();
-    ctx.moveTo(elbow.x, elbow.y);
-    ctx.lineTo(target.x, target.y);
-    ctx.strokeStyle = "#d4b46a";
-    ctx.lineWidth = 5;
-    ctx.lineCap = "round";
-    ctx.stroke();
+    // Boundary Wheel 1 (Pole Arm midpoint)
+    const w1x = (state.pole.x + elbow.x) * 0.5;
+    const w1y = (state.pole.y + elbow.y) * 0.5;
+    const armAngle1 = Math.atan2(elbow.y - state.pole.y, elbow.x - state.pole.x);
+    drawMechanicalWheel(w1x, w1y, armAngle1, state.wheelAngle1, "W1");
 
-    // Integrating wheel at midpoint of tracer arm
-    const wx = (elbow.x + target.x) * 0.5;
-    const wy = (elbow.y + target.y) * 0.5;
-    const angle = Math.atan2(target.y - elbow.y, target.x - elbow.x);
-    ctx.save();
-    ctx.translate(wx, wy);
-    ctx.rotate(angle);
-    ctx.fillStyle = "#163b31";
-    ctx.strokeStyle = "#38d39f";
-    ctx.lineWidth = 1.5;
-    ctx.fillRect(-10, -4, 20, 8);
-    ctx.strokeRect(-10, -4, 20, 8);
-    ctx.restore();
+    // Boundary Wheel 2 (Tracer Arm midpoint)
+    const w2x = (elbow.x + target.x) * 0.5;
+    const w2y = (elbow.y + target.y) * 0.5;
+    const armAngle2 = Math.atan2(target.y - elbow.y, target.x - elbow.x);
+    drawMechanicalWheel(w2x, w2y, armAngle2, state.wheelAngle2, "W2");
 
-    // Pole anchor
-    ctx.beginPath();
-    ctx.arc(state.pole.x, state.pole.y, 10, 0, Math.PI * 2);
-    ctx.fillStyle = "#0d221c";
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "#d4b46a";
-    ctx.stroke();
+    // Three pivot points: Pole Anchor, Central Elbow Pivot, Tracer Lens Pivot
+    drawPivotPoint(state.pole.x, state.pole.y, 11, state.pulsePhase, false);
+    drawPivotPoint(elbow.x, elbow.y, 10, state.pulsePhase + 1.2, true);
 
-    // Elbow joint
+    // Tracer lens reticle
     ctx.beginPath();
-    ctx.arc(elbow.x, elbow.y, 7, 0, Math.PI * 2);
-    ctx.fillStyle = "#38d39f";
-    ctx.fill();
-
-    // Tracer lens
-    ctx.beginPath();
-    ctx.arc(target.x, target.y, 6, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(56, 211, 159, 0.28)";
+    ctx.arc(target.x, target.y, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(56, 211, 159, 0.2)";
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = "#e6f6f0";
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(56, 211, 159, 0.9)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(target.x - 12, target.y);
+    ctx.lineTo(target.x + 12, target.y);
+    ctx.moveTo(target.x, target.y - 12);
+    ctx.lineTo(target.x, target.y + 12);
     ctx.stroke();
 
     ctx.restore();
@@ -823,4 +984,13 @@
   window.addEventListener("resize", resize);
   resize();
   loadPreset("square");
+
+  function ambientLoop() {
+    state.pulsePhase += 0.04;
+    if (!state.isAnimating) {
+      render();
+    }
+    requestAnimationFrame(ambientLoop);
+  }
+  requestAnimationFrame(ambientLoop);
 })();
